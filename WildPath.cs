@@ -46,34 +46,21 @@ namespace WildPath {
 
 		/// <summary>
 		/// The core validation logic for a normalized path, now using a non-allocating character loop
-		/// to avoid redundant checks and `Substring` calls.
+		/// to avoid redundant checks and `Substring` calls, with the help of a dedicated SpanSegmenter struct.
 		/// This method is private and assumes the path is already normalized.
 		/// </summary>
-		/// <param name="normalizedPath">The normalized path string to validate.</param>
+		/// <param name="path">The normalized path string to validate.</param>
 		/// <returns>True if the path is valid, otherwise false.</returns>
-		private static bool _IsValid(string normalizedPath) {
+		private static bool _IsValid(string path) {
 			// 1. Path must not be null or empty.
-			if (string.IsNullOrEmpty(normalizedPath)) return false;
+			if (string.IsNullOrEmpty(path)) return false;
 			// 2. All characters must be valid.
-			if (_invalidCharactersRegex.IsMatch(normalizedPath)) return false;
-			// Prepare to check segments
-			ReadOnlySpan<char> pathSpan = normalizedPath.AsSpan();
+			if (_invalidCharactersRegex.IsMatch(path)) return false;
+			// Use the new SpanSegmenter ref struct to iterate through the path without allocations.
 			int doubleAsteriskCount = 0;
-			int currentPosition = 0;
-			while (currentPosition < pathSpan.Length) {
-				int nextSeparatorIndex = pathSpan.Slice(currentPosition).IndexOf('/');
-				ReadOnlySpan<char> segment;
-				if (nextSeparatorIndex == -1) {
-					segment = pathSpan.Slice(currentPosition);
-					currentPosition = pathSpan.Length;
-				}
-				else {
-					segment = pathSpan.Slice(currentPosition, nextSeparatorIndex);
-					currentPosition += nextSeparatorIndex + 1;
-				}
+			foreach (var segment in new SpanSegmenter(path, '/')) {
 				// 3. Names cannot be empty or just dots.
-				if (segment.IsEmpty || segment.SequenceEqual(".".AsSpan()))
-					return false;
+				if (segment.IsEmpty || segment.SequenceEqual(".".AsSpan())) return false;
 				// 4. Double asterisks can only appear once and must be a full segment.
 				if (segment.SequenceEqual("**".AsSpan())) {
 					doubleAsteriskCount++;
@@ -81,9 +68,8 @@ namespace WildPath {
 				}
 				// `**` cannot be mixed with other characters. This checks for segments like `a**b`.
 				else if (segment.IndexOf("**".AsSpan()) != -1) return false;
-				// 5. Adjacent single asterisks are invalid. This is implicitly handled by the previous check.
-				// If `**` appears in a segment that is not `**`, it's an invalid path.
 			}
+			// 5. Check if the double asterisk count rule was met.
 			return doubleAsteriskCount <= 1;
 		}
 
@@ -117,6 +103,43 @@ namespace WildPath {
 			// Step 3: Join the segments with a slash separator and anchor the regex.
 			string regexPattern = string.Join(@"\/", regexSegments);
 			return $"^{regexPattern}$";
+		}
+	}
+
+
+	/// <summary>
+	/// A custom, non-allocating enumerator for iterating over path segments.
+	/// This is a ref struct to ensure it stays on the stack and avoids heap allocations.
+	/// It implements the GetEnumerator pattern to be used in a foreach loop.
+	/// </summary>
+	public ref struct SpanSegmenter {
+		private readonly ReadOnlySpan<char> _string;
+		private readonly char _separator;
+		private int _currentPosition;
+
+		public ReadOnlySpan<char> Current { get; private set; }
+		public SpanSegmenter GetEnumerator() => this;
+
+		public SpanSegmenter(string str, char separator) {
+			_string = str.AsSpan();
+			_separator = separator;
+			_currentPosition = 0;
+			Current = default;
+		}
+
+		public bool MoveNext() {
+			if (_currentPosition >= _string.Length) return false;
+			int nextSeparatorIndex = _string.Slice(_currentPosition).IndexOf(_separator);
+			if (nextSeparatorIndex == -1) {
+				Current = _string.Slice(_currentPosition);
+				_currentPosition = _string.Length;
+				return true;
+			}
+			else {
+				Current = _string.Slice(_currentPosition, nextSeparatorIndex);
+				_currentPosition += nextSeparatorIndex + 1;
+				return true;
+			}
 		}
 	}
 }
