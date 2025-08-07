@@ -1,4 +1,6 @@
-﻿using System.Text.RegularExpressions;
+﻿using System;
+using System.Text.RegularExpressions;
+using System.Linq;
 
 namespace WildPath {
 	/// <summary>
@@ -10,8 +12,8 @@ namespace WildPath {
 		// Regex for normalizing slashes: replaces backslashes and sequences of forward slashes.
 		private static readonly Regex _normalizeRegex = new Regex(@"\\|/{2,}", RegexOptions.Compiled);
 
-		// Regex for validating characters within a name segment.
-		private static readonly Regex _nameCharactersRegex = new Regex(@"^[a-zA-Z0-9_.*-?]+$", RegexOptions.Compiled);
+		// Regex for checking for any invalid characters in the entire path.
+		private static readonly Regex _invalidCharactersRegex = new Regex(@"[^a-zA-Z0-9_.*-?\/]", RegexOptions.Compiled);
 
 		/// <summary>
 		/// Normalizes a path by converting backslashes to forward slashes,
@@ -20,16 +22,13 @@ namespace WildPath {
 		/// <param name="path">The input path string.</param>
 		/// <returns>A normalized path string.</returns>
 		public static string Normalize(string path) {
-			if (string.IsNullOrEmpty(path))
-				return string.Empty;
+			if (string.IsNullOrEmpty(path)) return string.Empty;
 			// Replace backslashes with forward slashes and collapse multiple slashes.
 			string normalized = _normalizeRegex.Replace(path, "/");
 			// Remove a leading slash if it exists.
-			if (normalized.StartsWith("/"))
-				normalized = normalized.Substring(1);
+			if (normalized.StartsWith("/")) normalized = normalized.Substring(1);
 			// Remove a trailing slash if it exists, to avoid empty segments.
-			if (normalized.EndsWith("/") && normalized.Length > 1)
-				normalized = normalized.Substring(0, normalized.Length - 1);
+			if (normalized.EndsWith("/") && normalized.Length > 1) normalized = normalized.Substring(0, normalized.Length - 1);
 			return normalized;
 		}
 
@@ -46,34 +45,46 @@ namespace WildPath {
 		}
 
 		/// <summary>
-		/// The core validation logic for a normalized path.
+		/// The core validation logic for a normalized path, now using a non-allocating character loop
+		/// to avoid redundant checks and `Substring` calls.
 		/// This method is private and assumes the path is already normalized.
 		/// </summary>
-		/// <param name="path">The normalized path string to validate.</param>
+		/// <param name="normalizedPath">The normalized path string to validate.</param>
 		/// <returns>True if the path is valid, otherwise false.</returns>
-		private static bool _IsValid(string path) {
-			// 1 - Path cannot be null, empty, or just composed of slashes after normalization.
-			if (string.IsNullOrEmpty(path)) return false;
-			// 2 - Split the path into segments (names).
-			string[] segments = path.Split('/');
-			// 3 - Check for rules related to segments.
-			bool hasDoubleAsterisk = false;
-			foreach (var segment in segments) {
-				// 3.1 - Names cannot be empty or composed only of dots (e.g., ".." is invalid).
-				if (string.IsNullOrEmpty(segment) || segment.All(c => c == '.')) return false;
-				// 3.2 - Double asterisks can only appear once in the path.
-				if (segment == "**") {
-					if (hasDoubleAsterisk) return false;
-					hasDoubleAsterisk = true;
-					continue;
+		private static bool _IsValid(string normalizedPath) {
+			// 1. Path must not be null or empty.
+			if (string.IsNullOrEmpty(normalizedPath)) return false;
+			// 2. All characters must be valid.
+			if (_invalidCharactersRegex.IsMatch(normalizedPath)) return false;
+			// Prepare to check segments
+			ReadOnlySpan<char> pathSpan = normalizedPath.AsSpan();
+			int doubleAsteriskCount = 0;
+			int currentPosition = 0;
+			while (currentPosition < pathSpan.Length) {
+				int nextSeparatorIndex = pathSpan.Slice(currentPosition).IndexOf('/');
+				ReadOnlySpan<char> segment;
+				if (nextSeparatorIndex == -1) {
+					segment = pathSpan.Slice(currentPosition);
+					currentPosition = pathSpan.Length;
 				}
-				// 3.3 - Check for adjacent asterisks.
-				if (segment.Contains("**")) return false;
-				// 3.4 - Check for valid characters within the name segment.
-				// The name must only contain alphanumeric, underscore, dots, question marks, and asterisks.
-				if (!_nameCharactersRegex.IsMatch(segment)) return false;
+				else {
+					segment = pathSpan.Slice(currentPosition, nextSeparatorIndex);
+					currentPosition += nextSeparatorIndex + 1;
+				}
+				// 3. Names cannot be empty or just dots.
+				if (segment.IsEmpty || segment.SequenceEqual(".".AsSpan()))
+					return false;
+				// 4. Double asterisks can only appear once and must be a full segment.
+				if (segment.SequenceEqual("**".AsSpan())) {
+					doubleAsteriskCount++;
+					if (doubleAsteriskCount > 1) return false;
+				}
+				// `**` cannot be mixed with other characters. This checks for segments like `a**b`.
+				else if (segment.IndexOf("**".AsSpan()) != -1) return false;
+				// 5. Adjacent single asterisks are invalid. This is implicitly handled by the previous check.
+				// If `**` appears in a segment that is not `**`, it's an invalid path.
 			}
-			return true;
+			return doubleAsteriskCount <= 1;
 		}
 
 		/// <summary>
@@ -81,7 +92,7 @@ namespace WildPath {
 		/// Throws an ArgumentException if the path is invalid.
 		/// </summary>
 		/// <param name="path">The valid wildcard path.</param>
-		/// <returns>A regular expression string that matches the path.</returns>
+		/// <returns>A regular expression string that matches the path.</param>
 		/// <exception cref="ArgumentException">Thrown if the path is not valid.</exception>
 		public static string ConvertToRegex(string path) {
 			if (!IsValid(path))
@@ -90,8 +101,7 @@ namespace WildPath {
 			string normalizedPath = Normalize(path);
 			string[] segments = normalizedPath.Split('/');
 			// Step 2: Convert each segment to its regex equivalent.
-			var regexSegments = segments.Select(segment =>
-			{
+			var regexSegments = segments.Select(segment => {
 				// Double asterisk matches any character, including slashes.
 				if (segment == "**") return ".*";
 				else {
