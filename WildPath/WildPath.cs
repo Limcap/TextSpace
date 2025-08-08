@@ -1,10 +1,11 @@
-﻿using System;
+﻿using Limcap.TextSpace.WildPathCore;
+using System;
 using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 
-namespace WildPath {
+namespace Limcap.TextSpace {
 	/// <summary>
 	/// A static class for handling 'wildcard' paths, which can contain
 	/// special characters like '?' (single character), '*' (part of a name),
@@ -166,47 +167,6 @@ namespace WildPath {
 			// Step 3: Join the segments with a slash separator and anchor the regex.
 			string regexPattern = string.Join(@"\/", regexSegments);
 			return $"^{regexPattern}$";
-		}
-	}
-
-
-	/// <summary>
-	/// A custom, non-allocating enumerator for iterating over path segments.
-	/// This is a ref struct to ensure it stays on the stack and avoids heap allocations.
-	/// It implements the GetEnumerator pattern to be used in a foreach loop.
-	/// </summary>
-	public ref struct SpanSegmenter {
-		public SpanSegmenter(string str, char separator) : this(str.AsSpan(), separator) {}
-		private SpanSegmenter(ReadOnlySpan<char> str, char separator) {
-			_string = str;
-			_separator = separator;
-			_currentPosition = 0;
-			Current = default;
-		}
-
-		private readonly ReadOnlySpan<char> _string;
-		private readonly char _separator;
-		private int _currentPosition;
-		
-		public ReadOnlySpan<char> Current { get; private set; }
-
-		/// <summary>
-		/// Allows this object to be used in a 'foreach' loop.
-		/// </summary>
-		public SpanSegmenter GetEnumerator() => new SpanSegmenter(_string, _separator);
-		public bool MoveNext() {
-			if (_currentPosition >= _string.Length) return false;
-			int nextSeparatorIndex = _string.Slice(_currentPosition).IndexOf(_separator);
-			if (nextSeparatorIndex == -1) {
-				Current = _string.Slice(_currentPosition);
-				_currentPosition = _string.Length;
-				return true;
-			}
-			else {
-				Current = _string.Slice(_currentPosition, nextSeparatorIndex);
-				_currentPosition += nextSeparatorIndex + 1;
-				return true;
-			}
 		}
 	}
 }
