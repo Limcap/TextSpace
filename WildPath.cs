@@ -17,24 +17,25 @@ namespace WildPath {
 		// Regex for checking for any invalid characters in the entire path.
 		private static readonly Regex _invalidCharactersRegex = new Regex(@"[^a-zA-Z0-9_.*-?\/]", RegexOptions.Compiled);
 
+
 		/// <summary>
 		/// Normalizes a path by converting backslashes to forward slashes,
 		/// collapsing multiple slashes into one, and removing any leading slash.
 		/// </summary>
-		/// <param name="path">The input path string.</param>
-		/// <returns>A normalized path string.</returns>
+		/// <param name="path">A file or folder path</param>
+		/// <returns>The path, normalized.</returns>
 		public static string Normalize(string path) {
 			if (string.IsNullOrEmpty(path)) return string.Empty;
 			var sb = new StringBuilder(path.Length);
 			char c = path[0];
 			int i = 0;
-			// skip leading slashes
-			if (c == '/' || c == '\\') i = SkipSlashes(path, i);
-			// collapse slashes and skip trailing slashes
-			for (; i < path.Length;) {
+			// Skips leading slashes
+			if (c == '/' || c == '\\') i = FindNextNonSlashIndex(path, i);
+			// Collapses internal slashes and skips trailing slashes
+			while (i < path.Length) {
 				c = path[i];
 				if (c == '/' || c == '\\') {
-					i = SkipSlashes(path, i);
+					i = FindNextNonSlashIndex(path, i);
 					if (i < path.Length) sb.Append("/");
 				}
 				else {
@@ -42,18 +43,55 @@ namespace WildPath {
 					i++;
 				}
 			}
-			var result = sb.ToString();
-			return result;
+			return sb.ToString();
 		}
 
-		public static int SkipSlashes(string str, int startIndex = 0) {
+
+		/// <summary>
+		/// Finds and return the next index in a string that is not a slash,
+		/// starting from the index specified
+		/// </summary>
+		public static int FindNextNonSlashIndex(string str, int startIndex = 0) {
 			var nextNonSlashIndex = startIndex;
 			for (int i = startIndex; i < str.Length; i++)
 				if (str[i] == '/' || str[i] == '\\') nextNonSlashIndex++;
 				else break;
-			var result = nextNonSlashIndex < str.Length ? nextNonSlashIndex : str.Length;
-			return result;
+			return nextNonSlashIndex < str.Length ? nextNonSlashIndex : str.Length;
 		}
+
+
+		/// <summary>
+		/// Normalizes a path by converting backslashes to forward slashes,
+		/// collapsing multiple slashes into one, and removing any leading/trailing slashes.
+		/// This implementation uses a StringBuilder and a character loop to avoid
+		/// intermediate string allocations, improving performance.
+		/// </summary>
+		/// <param name="path">The input path string.</param>
+		/// <returns>A normalized path string.</returns>
+		private static string Normalize2(string path) {
+			if (string.IsNullOrEmpty(path)) return string.Empty;
+			var sb = new StringBuilder(path.Length);
+			int i = 0;
+			// Skip all leading slashes and backslashes
+			while (i < path.Length && (path[i] == '/' || path[i] == '\\')) i++;
+			// Loop through the rest of the path, collapsing internal slashes and handling non-separators
+			while (i < path.Length) {
+				char c = path[i];
+				// Append a single separator and skip any consecutive slashes or backslashes
+				if (c == '/' || c == '\\') {
+					sb.Append('/');
+					while (i < path.Length && (path[i] == '/' || path[i] == '\\')) i++;
+				}
+				else {
+					sb.Append(c);
+					i++;
+				}
+			}
+			// Final check to remove a trailing slash, if one was appended.
+			if (sb.Length > 0 && sb[sb.Length - 1] == '/') sb.Length--;
+			return sb.ToString();
+		}
+
 
 		/// <summary>
 		/// Checks if a path is valid based on the defined rules.
@@ -66,6 +104,7 @@ namespace WildPath {
 			string normalizedPath = Normalize(path);
 			return _IsValid(normalizedPath);
 		}
+
 
 		/// <summary>
 		/// The core validation logic for a normalized path, now using a non-allocating character loop
@@ -95,6 +134,7 @@ namespace WildPath {
 			// 5. Check if the double asterisk count rule was met.
 			return doubleAsteriskCount <= 1;
 		}
+
 
 		/// <summary>
 		/// Converts a valid wildcard path into a regular expression.
@@ -136,20 +176,24 @@ namespace WildPath {
 	/// It implements the GetEnumerator pattern to be used in a foreach loop.
 	/// </summary>
 	public ref struct SpanSegmenter {
-		private readonly ReadOnlySpan<char> _string;
-		private readonly char _separator;
-		private int _currentPosition;
-
-		public ReadOnlySpan<char> Current { get; private set; }
-		public SpanSegmenter GetEnumerator() => this;
-
-		public SpanSegmenter(string str, char separator) {
-			_string = str.AsSpan();
+		public SpanSegmenter(string str, char separator) : this(str.AsSpan(), separator) {}
+		private SpanSegmenter(ReadOnlySpan<char> str, char separator) {
+			_string = str;
 			_separator = separator;
 			_currentPosition = 0;
 			Current = default;
 		}
 
+		private readonly ReadOnlySpan<char> _string;
+		private readonly char _separator;
+		private int _currentPosition;
+		
+		public ReadOnlySpan<char> Current { get; private set; }
+
+		/// <summary>
+		/// Allows this object to be used in a 'foreach' loop.
+		/// </summary>
+		public SpanSegmenter GetEnumerator() => new SpanSegmenter(_string, _separator);
 		public bool MoveNext() {
 			if (_currentPosition >= _string.Length) return false;
 			int nextSeparatorIndex = _string.Slice(_currentPosition).IndexOf(_separator);

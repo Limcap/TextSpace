@@ -7,8 +7,9 @@ namespace WildPath {
 		static void Main(string[] args) {
 			Console.WriteLine("Hello, World!");
 			Debugger.Break();
-			var r = WildPath.Normalize("///dir1/\\dir2\\dir3/file///\\");
-			var b = WildPath.Normalize(@"///dir1/\\dir2\\dir3/file///\\");
+			var rawPath = "///dir1/\\dir2\\dir3/file///\\";
+			var normalizedPath = WildPath.Normalize(rawPath);
+			var regex = WildPath.ConvertToRegex(rawPath);
 		}
 	}
 }
