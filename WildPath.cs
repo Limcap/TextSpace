@@ -1,6 +1,8 @@
 ﻿using System;
-using System.Text.RegularExpressions;
+using System.IO;
 using System.Linq;
+using System.Text;
+using System.Text.RegularExpressions;
 
 namespace WildPath {
 	/// <summary>
@@ -23,13 +25,34 @@ namespace WildPath {
 		/// <returns>A normalized path string.</returns>
 		public static string Normalize(string path) {
 			if (string.IsNullOrEmpty(path)) return string.Empty;
-			// Replace backslashes with forward slashes and collapse multiple slashes.
-			string normalized = _normalizeRegex.Replace(path, "/");
-			// Remove a leading slash if it exists.
-			if (normalized.StartsWith("/")) normalized = normalized.Substring(1);
-			// Remove a trailing slash if it exists, to avoid empty segments.
-			if (normalized.EndsWith("/") && normalized.Length > 1) normalized = normalized.Substring(0, normalized.Length - 1);
-			return normalized;
+			var sb = new StringBuilder(path.Length);
+			char c = path[0];
+			int i = 0;
+			// skip leading slashes
+			if (c == '/' || c == '\\') i = SkipSlashes(path, i);
+			// collapse slashes and skip trailing slashes
+			for (; i < path.Length;) {
+				c = path[i];
+				if (c == '/' || c == '\\') {
+					i = SkipSlashes(path, i);
+					if (i < path.Length) sb.Append("/");
+				}
+				else {
+					sb.Append(c);
+					i++;
+				}
+			}
+			var result = sb.ToString();
+			return result;
+		}
+
+		public static int SkipSlashes(string str, int startIndex = 0) {
+			var nextNonSlashIndex = startIndex;
+			for (int i = startIndex; i < str.Length; i++)
+				if (str[i] == '/' || str[i] == '\\') nextNonSlashIndex++;
+				else break;
+			var result = nextNonSlashIndex < str.Length ? nextNonSlashIndex : str.Length;
+			return result;
 		}
 
 		/// <summary>
