@@ -1,4 +1,4 @@
-﻿namespace Limcap.TextSpace.WildPathCore {
+﻿namespace Limcap.TextSpace {
 	/// <summary>
 	/// A custom, non-allocating enumerator for iterating over path segments.
 	/// This is a ref struct to ensure it stays on the stack and avoids heap allocations.

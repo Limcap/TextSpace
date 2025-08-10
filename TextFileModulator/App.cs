@@ -1,6 +1,11 @@
-﻿namespace Limcap.TextSpace.TextFileModuladorCore {
+﻿using System.Diagnostics;
+
+namespace Limcap.TextSpace.TextFileModuladorCore {
 	internal class App {
-		public static void Start(string[] args) {
+		public static void Main(string[] args) {
+			Debugger.Break();
+			//args = ["merge", "*.cs,*.csproj,*.sln,!.vs//*,!.git//*,!bin/Debug//*,!obj//*", "D:/Projetos/Limcap/TextSpace"];
+			args = ["merge", "//*.cs,*.csproj,/*.sln,!.vs//*,Notas.txt,!.git//*,!//Debug//*,!obj//*", "D:/Projetos/Limcap/TextSpace/TextFileModulator", "./TextFileModulator.agg.txt"];
 			if (args.Length < 1) {
 				DisplayHelp();
 			}
@@ -8,10 +13,10 @@
 				string operation = args[0].ToLower();
 				switch (operation) {
 					case "merge":
-					HandleAggregate(args.Skip(1).ToArray());
+					HandleAggregation(args.Skip(1).ToArray());
 					break;
 					case "split":
-					HandleSeparate(args.Skip(1).ToArray());
+					HandleSegregation(args.Skip(1).ToArray());
 					break;
 					default:
 					Console.WriteLine("Error: First parameter must be 'merge', 'split' or 'help'.");
@@ -24,7 +29,7 @@
 
 
 
-		private static void HandleAggregate(string[] args) {
+		private static void HandleAggregation(string[] args) {
 			var (wildcards, inputPath, outputFilePath) = ParseMergeArguments(args);
 			if (string.IsNullOrEmpty(inputPath)) {
 				Console.WriteLine("Error! Input path is required for merge operation. Provide a valid folder or ZIP file path.");
@@ -81,7 +86,7 @@
 
 
 
-		private static void HandleSeparate(string[] args) {
+		private static void HandleSegregation(string[] args) {
 			if (args.Length < 1) {
 				Console.WriteLine("Error: Input file path is required for split operation.");
 				return;
