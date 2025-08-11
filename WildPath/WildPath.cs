@@ -1,7 +1,5 @@
 ﻿using System.Diagnostics;
-using System.IO;
 using System.Text.RegularExpressions;
-using static System.Runtime.InteropServices.JavaScript.JSType;
 
 namespace Limcap.TextSpace {
 	/// <summary>
@@ -78,81 +76,81 @@ namespace Limcap.TextSpace {
 
 
 		/// <summary>
-		/// Seleciona os arquivos a serem incluídos na agregação.
-		/// Para isso, utiliza o camino raiz, os wilpaths todos os arquivos de um determinado caminho raiz, usando os
-		/// critérios estabelecidos pelos wildpaths de inclusão e exclusão informados.
+		/// Selects files to be included in the aggregation from a given root path,
+		/// using the specified inclusion and exclusion wildpaths.
+		/// The directories are traversed in a sorted order to ensure consistent results.
 		/// </summary>
-		/// <exception cref="ArgumentException"></exception>
+		/// <param name="absolutePath">The root directory to start the search from.</param>
+		/// <param name="inclusionWildpaths">An array of wildpaths for inclusion.</param>
+		/// <param name="exceptionWildpaths">An array of wildpaths for exclusion.</param>
+		/// <exception cref="ArgumentException">Thrown if the root path is invalid or does not exist.</exception>
 		public static IEnumerable<string> SelectFiles(string absolutePath, string[] inclusionWildpaths, string[] exceptionWildpaths) {
-			var root = NormalizeRootPath(absolutePath);
-			var directories = DefineDirectories(root, inclusionWildpaths, exceptionWildpaths);
+			var rootPath = AdjustRootPath(absolutePath);
 			var selectorMap = ComputeSelectorMap(inclusionWildpaths, exceptionWildpaths);
-			foreach (var dir in directories) {
-				var dirPath = Path.Combine(root + dir);
-				var files = Directory.EnumerateFiles(dirPath, "*", SearchOption.AllDirectories)
-					.Select(fp => fp.Replace(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
-					.Select(fp => fp[(dirPath.Length-1)..]);
-				foreach (var file in files) {
-					foreach (var selector in selectorMap) {
-						var inclusionRegex = selector.Key.Regex;
-						if (inclusionRegex.IsMatch(file)) {
-							var shouldInclude = true;
-							foreach (var exception in selector.Value) {
-								var exceptionRegex = exception.Regex;
-								if (!exceptionRegex.IsMatch(file)) continue;
-								else { shouldInclude = false; break; }
-							}
-							if (!shouldInclude) break;
-							yield return dirPath + Path.AltDirectorySeparatorChar + file;
-							break;
-						}
-					}
+			var allFilePaths = SelectAllFiles(rootPath);
+			foreach (var filePath in allFilePaths) {
+				foreach (var selector in selectorMap) {
+					var relativePath = CarveRelativePath(rootPath, filePath);
+					if (!isMatch(relativePath, selector)) continue;
+					yield return filePath;
+					break;
 				}
+			}
+			static bool isMatch(ReadOnlySpan<char> path, KeyValuePair<WildTuple, List<WildTuple>> criteria) {
+				var includeRule = criteria.Key;
+				var excludeRules = criteria.Value;
+				if (!includeRule.Regex.IsMatch(path)) return false;
+				return !isException(path, excludeRules);
+			}
+			static bool isException(ReadOnlySpan<char> path, List<WildTuple> exceptionRules) {
+				foreach (var rule in exceptionRules) if (rule.Regex.IsMatch(path)) return true;
+				return false;
+			}
+		}
+
+		/// <summary>
+		/// A helper method that recursively traverses a directory, yielding all file paths in a sorted order.
+		/// </summary>
+		private static IEnumerable<string> SelectAllFiles(string rootPath) {
+			var directoriesToVisit = new Queue<string>();
+			directoriesToVisit.Enqueue(rootPath);
+			while (directoriesToVisit.Count > 0) {
+				var currentDir = directoriesToVisit.Dequeue();
+				// Enumerate and sort files in the current directory.
+				var filePaths = Directory.EnumerateFiles(currentDir, "*", SearchOption.TopDirectoryOnly);
+				foreach (var filePath in filePaths) yield return FixSlashes(rootPath, filePath);
+				// Enumerate, sort, and enqueue subdirectories for later traversal.
+				var subdirectories = Directory.EnumerateDirectories(currentDir, "*", SearchOption.TopDirectoryOnly);
+				foreach (var subdirectory in subdirectories) directoriesToVisit.Enqueue(subdirectory);
 			}
 		}
 
 
-		private static string NormalizeRootPath(string absolutePath) {
+		private static unsafe string FixSlashes(string rootPath, string filePath) {
+			var startIndex = rootPath.Length;
+			fixed (char* ptr = filePath) {
+				var span = new Span<char>(ptr, filePath.Length);
+				for (int i = 0; i + startIndex < span.Length; i++) {
+					char currentChar = span[i + startIndex];
+					if (currentChar == '\\') span[i + startIndex] = '/';
+				}
+			}
+			return filePath;
+		}
+
+
+		public static ReadOnlySpan<char> CarveRelativePath(string rootPath, string filePath) {
+			int startIndex = rootPath.Length;
+			int length = filePath.Length - startIndex;
+			var span = filePath.AsSpan()[rootPath.Length..];
+			return span;
+		}
+
+
+		private static string AdjustRootPath(string absolutePath) {
 			var root = Path.GetFullPath(absolutePath).Replace(Path.DirectorySeparatorChar, '/').TrimEnd('/');
 			if (!Directory.Exists(root)) throw new ArgumentException("The root path is not valid or does not exist.");
 			return root;
-		}
-
-
-		/// <summary>
-		/// Define os diretórios para busca dos arquivos.
-		/// </summary>
-		private static IEnumerable<string> DefineDirectories(string root, string[] inclusionWildpaths, string[] exclusionWildpaths) {
-			var all = Directory.EnumerateDirectories(root, "*", SearchOption.AllDirectories)
-									 .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
-									 .Select(p => GetSubpath(root, p, addDirectoryDot:false))
-									 .Prepend("/");
-			return all.ToList();
-		}
-
-
-		/// <summary>
-		/// Define um path relativo comparando os paths abslutos targetPath e basePath.
-		/// O path resultante é o targetPath após ter o basePath removido.
-		/// O resultado é normalizado para padrão linux.
-		/// </summary>
-		/// <param name="addDirectoryDot">Adiciona uma barra e um ponto ao final do caminho</param>
-		private static string GetSubpath(string rootPath, string targetPath, bool addDirectoryDot = false) {
-			int startIndex = targetPath.StartsWith(rootPath, StringComparison.OrdinalIgnoreCase) ? rootPath.Length : 0;
-			int length = targetPath.Length - startIndex;
-			// É necessário adicionar uma barra e um ponto ao final do caminho, pois o WildPath só trabalha com
-			// paths de arquivo, e o path de arquivo terminado em barra e ponto de refere ao próprio diretório
-			length += 2;
-			Span<char> relativePathSpan = stackalloc char[length];
-			relativePathSpan[length - 2] = '/';
-			relativePathSpan[length - 1] = '.';
-			for (int i = 0; i + startIndex < targetPath.Length; i++) {
-				char currentChar = targetPath[i + startIndex];
-				if (currentChar == '\\') relativePathSpan[i] = '/';
-				else relativePathSpan[i] = currentChar;
-			}
-			if (addDirectoryDot) return new string(relativePathSpan);
-			else return new string(relativePathSpan[..(length - 2)]);
 		}
 
 
@@ -161,18 +159,18 @@ namespace Limcap.TextSpace {
 		/// The result includes the compiled Regex object for all wilpaths.
 		/// The result can be used to select files, easily applying the map to filepaths.
 		/// </summary>
-		/// <param name="inclusionWildpaths">A list of all inclusion wildpaths.</param>
-		/// <param name="exceptionWildpaths">A list of all exception wildpaths.</param>
+		/// <param name="inclusionWPaths">A list of all inclusion wildpaths.</param>
+		/// <param name="exceptionWPaths">A list of all exception wildpaths.</param>
 		/// <returns>A dictionary where each inclusion wildpath is a key, and its value is a list of applicable exception wildpaths.</returns>
-		public static Dictionary<WildRegex, List<WildRegex>> ComputeSelectorMap(IEnumerable<string> inclusionWildpaths, IEnumerable<string> exceptionWildpaths) {
-			var map = new Dictionary<WildRegex, List<WildRegex>>();
-			var inWildRegex = inclusionWildpaths.Select(w => new WildRegex(w)).ToList();
-			var exWildRegex = exceptionWildpaths.Select(w => new WildRegex(w)).ToList();
-			foreach (var iwr in inWildRegex) {
-				var applicablePatterns = SelectApplicableExceptions(iwr.Wildpath, exceptionWildpaths);
+		public static Dictionary<WildTuple, List<WildTuple>> ComputeSelectorMap(IEnumerable<string> inclusionWPaths, IEnumerable<string> exceptionWPaths) {
+			var map = new Dictionary<WildTuple, List<WildTuple>>();
+			var inclusionWTuple = inclusionWPaths.Select(wp => new WildTuple(wp)).ToList();
+			var exclusionWTuple = exceptionWPaths.Select(wp => new WildTuple(wp)).ToList();
+			foreach (var iwt in inclusionWTuple) {
+				var applicablePatterns = SelectApplicableExceptions(iwt.Wildpath, exceptionWPaths);
 				//if (!applicablePatterns.Any()) continue;
-				var ewr = applicablePatterns.Select(a => exWildRegex.First( wr => wr.Wildpath == a)).ToList();
-				map.Add(iwr, ewr);
+				var ewr = applicablePatterns.Select(pat => exclusionWTuple.First(ewt => ewt.Wildpath == pat)).ToList();
+				map.Add(iwt, ewr);
 			}
 			return map;
 		}
@@ -249,6 +247,7 @@ namespace Limcap.TextSpace {
 					// We need to check if the suitor segment is a valid match for this wildcard pattern.
 					string masterRegexPattern = ToRegexPattern(masterSegment.ToString());
 					if (!Regex.IsMatch(suitorSegment.ToString(), masterRegexPattern)) return false;
+					continue;
 					return true;
 				}
 				// Segments don't match and the master segment has no wildcards.
@@ -263,11 +262,11 @@ namespace Limcap.TextSpace {
 		/// A helper structure to associte a wilpath to its corresponding regex
 		/// </summary>
 		[DebuggerDisplay("{Wildpath}")]
-		public struct WildRegex {
-			public WildRegex(string wildpath) {
-				if (!IsValid(wildpath)) throw new ArgumentException("Wildpath is noot valid");
+		public struct WildTuple {
+			public WildTuple(string wildpath) {
+				if (!IsValid(wildpath)) throw new ArgumentException("Wildpath is not valid");
 				var pattern = ToRegexPattern(wildpath, isFullLine:true);
-				this.Regex = new Regex(pattern, RegexOptions.IgnoreCase|RegexOptions.Compiled);
+				this.Regex = new Regex(pattern, RegexOptions.IgnoreCase | RegexOptions.Compiled);
 				this.Wildpath = wildpath;
 			}
 			public readonly Regex Regex;

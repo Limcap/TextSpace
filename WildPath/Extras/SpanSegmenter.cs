@@ -28,6 +28,7 @@
 		public SpanSegmenter GetEnumerator() => new SpanSegmenter(_string, _separators);
 
 		public bool MoveNext() {
+			if (_curPos >= _string.Length) return false;
 			var (sep, sepIdx, sepLen) = FindNextSeparator(_curPos);
 			if (sep == null) {
 				Current = _string.Slice(_curPos);
@@ -55,17 +56,17 @@
 		private (string sep, int index, int length) FindNextSeparator(int startIndex) {
 			if (startIndex >= _string.Length) return (null, -1, -1);
 			string separator = null;
-			int separatorIndex = -1;
+			int separatorMinIndex = -1;
 			int separatorLength = 0;
 			foreach (var sep in _separators) {
-				int index = _string.Slice(startIndex).IndexOf(sep.AsSpan());
-				if (index != -1 && (separatorIndex == -1 || index < separatorIndex)) {
+				int relativeSepIndex = _string.Slice(startIndex).IndexOf(sep.AsSpan());
+				if (relativeSepIndex != -1 && (separatorMinIndex == -1 || relativeSepIndex < separatorMinIndex)) {
 					separator = sep;
-					separatorIndex = index;
+					separatorMinIndex = startIndex + relativeSepIndex;
 					separatorLength = sep.Length;
 				}
 			}
-			return (separator, separatorIndex, separatorLength);
+			return (separator, separatorMinIndex, separatorLength);
 		}
 
 		public enum ShowSeparator {

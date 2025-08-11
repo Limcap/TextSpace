@@ -28,49 +28,16 @@ namespace Limcap.TextSpace.TextFileModuladorCore {
 		public static void AggregateFilesFromFolder(string folderPath, string outputFilePath, string[] wildpaths) {
 			var (includeWildcards, excludeWildcards) = TextFileModulator.NormalizeWildpaths(wildpaths);
 			using var outputFile = new StreamWriter(outputFilePath, false, Encoding.UTF8);
-			var files = SelectFiles(folderPath, includeWildcards, excludeWildcards);
-			foreach (var file in files) {
-				WriteFileWithSeparator(outputFile, Path.GetRelativePath(folderPath, file).Replace("\\", "/"), async () => {
-					using (var reader = new StreamReader(file, Encoding.UTF8)) {
+			var filePaths = WildPath.SelectFiles(folderPath, includeWildcards, excludeWildcards);
+			Debugger.Break();
+			foreach (var filePath in filePaths) {
+				var relativeFilePath = WildPath.CarveRelativePath(folderPath, filePath);
+				WriteFileWithSeparator(outputFile, relativeFilePath, async () => {
+					using (var reader = new StreamReader(filePath, Encoding.UTF8)) {
 						string content = await reader.ReadToEndAsync();
 						await outputFile.WriteLineAsync(content);
 					}
 				});
-			}
-		}
-
-
-		/// <summary>
-		/// Seleciona os arquivos a serem incluídos na agregação.
-		/// Para isso, utiliza o camino raiz, os wilpaths todos os arquivos de um determinado caminho raiz, usando os
-		/// critérios estabelecidos pelos wildpaths de inclusão e exclusão informados.
-		/// </summary>
-		/// <exception cref="ArgumentException"></exception>
-		private static IEnumerable<string> SelectFiles(string absolutePath, string[] inclusionWildpaths, string[] exceptionWildpaths) {
-			var root = DefineRoot(absolutePath);
-			var directories = DefineDirectories(root, inclusionWildpaths, exceptionWildpaths);
-			var selectorMap = WildPath.ComputeSelectorMap(inclusionWildpaths, exceptionWildpaths);
-			foreach (var dir in directories) {
-				var dirPath = Path.Combine(root + dir);
-				var files = Directory.EnumerateFiles(dirPath, "*", SearchOption.AllDirectories)
-					.Select(fp => fp.Replace(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
-					.Select(fp => fp[(dirPath.Length-1)..]);
-				foreach (var file in files) {
-					foreach(var selector in selectorMap) {
-						var inclusionRegex = selector.Key.Regex;
-						if (inclusionRegex.IsMatch(file)) {
-							var shouldInclude = true;
-							foreach (var exception in selector.Value) {
-								var exceptionRegex = exception.Regex;
-								if (!exceptionRegex.IsMatch(file)) continue;
-								else { shouldInclude = false; break; }
-							}
-							if (!shouldInclude) break;
-							yield return dirPath + Path.AltDirectorySeparatorChar + file;
-							break;
-						}
-					}
-				}
 			}
 		}
 
@@ -80,25 +47,6 @@ namespace Limcap.TextSpace.TextFileModuladorCore {
 			absolutePath = Path.GetFullPath(absolutePath).Replace(Path.DirectorySeparatorChar, '/').TrimEnd('/');
 			if (!Directory.Exists(absolutePath)) throw new ArgumentException("The root path is not valid or does not exist.");
 			return absolutePath;
-		}
-
-
-		/// <summary>
-		/// Define os diretórios para busca dos arquivos.
-		/// </summary>
-		private static IEnumerable<string> DefineDirectories(string root, string[] inclusionWildpaths, string[] exclusionWildpaths) {
-			var all = Directory.EnumerateDirectories(root, "*", SearchOption.AllDirectories)
-									 .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
-									 .Select(p => GetRelativePath(root, p, addDirectoryDot:false))
-									 .Prepend("/");
-			// Chamamos o GetRelativePath, passando o addDot como true, pois isso vai adicionar o "/."
-			// ao final do caminho. Isso é necessário pois um wildpath faz referência a um caminho de
-			// arquivo então o match do regex não daria certo sem esse sufixo, pois aqui estamos pegando
-			// caminhos de pastas. Apesar de que o `.` não é um path permitido pela validação do wildpath,
-			// isso não é um problema, pois como esses caminhos aqui são caminhos reais e não wildpaths,
-			// não precisamos fazer a validação, que só ocorre para os wildpaths.
-			// Por isso esse técnica funciona bem aqui.
-			return all.ToList();
 		}
 
 
@@ -145,9 +93,9 @@ namespace Limcap.TextSpace.TextFileModuladorCore {
 		}
 
 
-		private static void WriteFileWithSeparator(StreamWriter outputFile, string relativePath, Func<Task> writeContent) {
+		private static void WriteFileWithSeparator(StreamWriter outputFile, ReadOnlySpan<char> relativePath, Func<Task> writeContent) {
 			outputFile.WriteLine("# ============================================================");
-			outputFile.WriteLine($"# /{relativePath}");
+			outputFile.WriteLine($"# {relativePath}");
 			outputFile.WriteLine("# ------------------------------------------------------------");
 			outputFile.WriteLine();
 			writeContent();
