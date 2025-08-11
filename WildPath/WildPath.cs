@@ -56,8 +56,8 @@ namespace Limcap.TextSpace {
 		/// <param name="path">The valid wildcard path.</param>
 		/// <returns>A regular expression string that matches the path.</param>
 		/// <exception cref="ArgumentException">Thrown if the path is not valid.</exception>
-		public static string ToRegexPattern(string path, bool isFullLine = false) {
-			if (!IsValid(path))
+		public static string ToRegexPattern(string path, bool isFullLine = false, bool performValidation = true) {
+			if (performValidation && !IsValid(path))
 				throw new ArgumentException("The provided path is not a valid WildPath.", nameof(path));
 			// Escape literal regex characters.
 			var regex = Regex.Escape(path);
@@ -209,6 +209,8 @@ namespace Limcap.TextSpace {
 
 		/// <summary>
 		/// Checks if a 'suitor' wildpath is a more specific subset of a 'master' wildpath.
+		/// This implementation performs a backward segment-by-segment comparison for improved efficiency
+		/// and cleaner logic, especially when dealing with the "//" wildcard.
 		/// </summary>
 		/// <remarks>
 		/// It works by comparing the paths segment-by-segment using SpanSegmenter to avoid allocations.
@@ -219,42 +221,49 @@ namespace Limcap.TextSpace {
 		public static bool IsSubsetOf(string master, string suitor) {
 			// An invalid path cannot be a subset or superset.
 			if (!IsValid(suitor) || !IsValid(master)) return false;
-			// Check segments one by one
-			var masterSegments = new SpanSegmenter(master, ["//","/"], -1);
-			var suitorSegments = new SpanSegmenter(suitor, ["//","/"], -1);
-			while (suitorSegments.MoveNext()) {
-				if (!masterSegments.MoveNext()) return false;
-				var suitorSegment = suitorSegments.Current;
-				var masterSegment = masterSegments.Current;
-				// Segment is "//"
+			// Use SpanSegmenter for backward iteration to avoid allocations.
+			var separators = new[] { "//", "/" };
+			var masterSegmenter = new SpanSegmenter(master, separators, true);
+			var suitorSegmenter = new SpanSegmenter(suitor, separators, true);
+			while (suitorSegmenter.MoveNext()) {
+				// If we run out of master segments but not suitor segments, it's not a subset, unless the last master segment was a greedy wildcard.
+				if (!masterSegmenter.MoveNext()) return masterSegmenter.Current.IsEmpty;
+				var suitorSegment = suitorSegmenter.Current;
+				var masterSegment = masterSegmenter.Current;
+				// Check for greedy wildcard in master path.
 				if (masterSegment.IsEmpty) {
-					// If wildpath segments ends, candidate segments must also end.
-					if (!masterSegments.MoveNext()) return !suitorSegments.MoveNext();
-					var nextMasterSegment = masterSegments.Current;
+					// The greedy wildcard matches any number of preceding suitor segments.
+					// We need to advance the master segmenter to the next segment to check against the suitor.
+					// If we've processed all master segments (meaning the last one was a greedy wildcard), it's a match.
+					if (!masterSegmenter.MoveNext()) return true;
+					var nextMasterSegment = masterSegmenter.Current;
+					string masterRegexPattern = ToRegexPattern(nextMasterSegment.ToString(), isFullLine: true);
 					bool matchFound = false;
-					while (suitorSegments.MoveNext()) {
-						if (suitorSegments.Current.Equals(nextMasterSegment, StringComparison.Ordinal)) {
-							matchFound = true;
-							break;
-						}
+					// Consume suitor segments until we find a match for the next master segment.
+					while (suitorSegmenter.MoveNext()) {
+						suitorSegment = suitorSegmenter.Current;
+						if (Regex.IsMatch(suitorSegment.ToString(), masterRegexPattern)) {matchFound = true; break;}
 					}
 					if (!matchFound) return false;
 				}
-				// Segment is exact match, continue to the next segments.
-				else if (suitorSegment.Equals(masterSegment, StringComparison.Ordinal)) continue;
-				// Segment contains wildcards
-				else if (masterSegment.Contains('*') || masterSegment.Contains('?')) {
-					// We need to check if the suitor segment is a valid match for this wildcard pattern.
-					string masterRegexPattern = ToRegexPattern(masterSegment.ToString());
-					if (!Regex.IsMatch(suitorSegment.ToString(), masterRegexPattern)) return false;
-					continue;
-					return true;
+				// Check if the segments match.
+				else {
+					if (masterSegment.Contains('*') || masterSegment.Contains('?')) {
+						var masterRegexPattern = ToRegexPattern(masterSegment.ToString(), false, false);
+						var yes1 = Regex.IsMatch(suitorSegment, masterRegexPattern);
+						if (!yes1) {
+							var suitorRegexPattern = ToRegexPattern(suitorSegment.ToString(), false, false);
+							var yes2 = Regex.IsMatch(masterSegment, suitorRegexPattern);
+							if (!yes2) return false;
+						}
+					}
+					else if (!suitorSegment.Equals(masterSegment, StringComparison.Ordinal)) return false;
 				}
-				// Segments don't match and the master segment has no wildcards.
-				else return false;
 			}
-			// If all suitor segments are consumed, all master segments must also be consumed.
-			return !masterSegments.MoveNext();
+			// If we've processed all suitor segments, we must also have processed all master segments
+			// or the remaining master segments must be a greedy wildcard.
+			if (!masterSegmenter.MoveNext()) return true;
+			return masterSegmenter.Current.IsEmpty;
 		}
 
 
