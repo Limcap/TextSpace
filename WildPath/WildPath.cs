@@ -1,4 +1,5 @@
 ﻿using System.Diagnostics;
+using System.Diagnostics.Metrics;
 using System.Text.RegularExpressions;
 
 namespace Limcap.TextSpace {
@@ -201,69 +202,67 @@ namespace Limcap.TextSpace {
 		private static List<string> SelectApplicableExceptions(string wildpath, IEnumerable<string> exceptionWildpaths) {
 			var applicableExceptions = new List<string>();
 			foreach (var exceptionPath in exceptionWildpaths)
-				if (IsSubsetOf(wildpath, exceptionPath))
+				if (IsAnySubset(wildpath, exceptionPath))
 					applicableExceptions.Add(exceptionPath);
 			return applicableExceptions;
 		}
 
 
 		/// <summary>
-		/// Checks if a 'suitor' wildpath is a more specific subset of a 'master' wildpath.
-		/// This implementation performs a backward segment-by-segment comparison for improved efficiency
-		/// and cleaner logic, especially when dealing with the "//" wildcard.
+		/// Checks if two wildpaths have a shared domain, meaning one is a subset of the other or
+		/// vice-versa. This is true if one is a more specific subset of the other. The function
+		/// performs a bidirectional check to ensure that a match is found even if the "master" is more specific
+		/// than the "suitor".
 		/// </summary>
-		/// <remarks>
-		/// It works by comparing the paths segment-by-segment using SpanSegmenter to avoid allocations.
-		/// </remarks>
-		/// <param name="master">The master (or inclusion) wildpath to compare against.</param>
-		/// <param name="suitor">The suitor (or exception) wildpath to check.</param>
-		/// <returns>True if the suitor is a valid subset of the master, otherwise false.</returns>
-		public static bool IsSubsetOf(string master, string suitor) {
-			// An invalid path cannot be a subset or superset.
-			if (!IsValid(suitor) || !IsValid(master)) return false;
-			// Use SpanSegmenter for backward iteration to avoid allocations.
-			var separators = new[] { "//", "/" };
-			var masterSegmenter = new SpanSegmenter(master, separators, true);
-			var suitorSegmenter = new SpanSegmenter(suitor, separators, true);
-			while (suitorSegmenter.MoveNext()) {
-				// If we run out of master segments but not suitor segments, it's not a subset, unless the last master segment was a greedy wildcard.
-				if (!masterSegmenter.MoveNext()) return masterSegmenter.Current.IsEmpty;
-				var suitorSegment = suitorSegmenter.Current;
-				var masterSegment = masterSegmenter.Current;
-				// Check for greedy wildcard in master path.
-				if (masterSegment.IsEmpty) {
-					// The greedy wildcard matches any number of preceding suitor segments.
-					// We need to advance the master segmenter to the next segment to check against the suitor.
-					// If we've processed all master segments (meaning the last one was a greedy wildcard), it's a match.
-					if (!masterSegmenter.MoveNext()) return true;
-					var nextMasterSegment = masterSegmenter.Current;
-					string masterRegexPattern = ToRegexPattern(nextMasterSegment.ToString(), isFullLine: true);
-					bool matchFound = false;
-					// Consume suitor segments until we find a match for the next master segment.
-					while (suitorSegmenter.MoveNext()) {
-						suitorSegment = suitorSegmenter.Current;
-						if (Regex.IsMatch(suitorSegment.ToString(), masterRegexPattern)) {matchFound = true; break;}
-					}
-					if (!matchFound) return false;
-				}
-				// Check if the segments match.
-				else {
-					if (masterSegment.Contains('*') || masterSegment.Contains('?')) {
-						var masterRegexPattern = ToRegexPattern(masterSegment.ToString(), false, false);
-						var yes1 = Regex.IsMatch(suitorSegment, masterRegexPattern);
-						if (!yes1) {
-							var suitorRegexPattern = ToRegexPattern(suitorSegment.ToString(), false, false);
-							var yes2 = Regex.IsMatch(masterSegment, suitorRegexPattern);
-							if (!yes2) return false;
-						}
-					}
-					else if (!suitorSegment.Equals(masterSegment, StringComparison.Ordinal)) return false;
-				}
+		/// <param name="wildpath1">The first wildpath.</param>
+		/// <param name="wildpath2">The second wildpath.</param>
+		/// <returns>True if the two wildpaths have a shared domain, otherwise false.</returns>
+		public static bool IsAnySubset(string wildpath1, string wildpath2) {
+			// An invalid path cannot have a shared domain.
+			if (!IsValid(wildpath1) || !IsValid(wildpath2)) return false;
+			// Use SpanSplitter for backward iteration to avoid allocations.
+			var s1 = new Substringer(wildpath1, "/", backwards: true);
+			var s2 = new Substringer(wildpath2, "/", backwards: true);
+			while (s1.GoPrevious() & s2.GoPrevious()) {
+				// If a segment is empty it means it's a `//` wildcard, an so it is a greedy segment
+				// if booth segments are greedy, move on to next segment
+				if (s1.Current.IsEmpty && s2.Current.IsEmpty) continue;
+				// if segment s1 is greedy, try and consume segments from s2
+				else if (s1.Current.IsEmpty) return IsGreedySubsetOf(s1, s2);
+				// If segment s2 is greedy, try and consume segments from s1
+				else if (s2.Current.IsEmpty) return IsGreedySubsetOf(s2, s1);
+				// If neither is greedy, check for other wildcards.
+				else if (!IsSubsetOf(s1.Current, s2.Current) && !IsSubsetOf(s2.Current, s1.Current)) return false;
 			}
-			// If we've processed all suitor segments, we must also have processed all master segments
-			// or the remaining master segments must be a greedy wildcard.
-			if (!masterSegmenter.MoveNext()) return true;
-			return masterSegmenter.Current.IsEmpty;
+			bool s1HasPrev = s1.HasPrevious();
+			bool s2HasPrev = s2.HasPrevious();
+			if (!s1HasPrev && !s2HasPrev) return true;
+			if (!s1HasPrev && s2.Current.IsEmpty) return true;
+			if (!s2HasPrev && s1.Current.IsEmpty) return true;
+			return false;
+		}
+
+
+		private static bool IsSubsetOf(ReadOnlySpan<char> masterWilpathSegment, ReadOnlySpan<char> suitorWildpathSegment) {
+			if (masterWilpathSegment.Contains('*') || masterWilpathSegment.Contains('?')) {
+				var pattern = ToRegexPattern(masterWilpathSegment.ToString(), isFullLine: false, performValidation: false);
+				var isMatch = Regex.IsMatch(suitorWildpathSegment, pattern);
+				return isMatch;
+			}
+			return suitorWildpathSegment.Equals(masterWilpathSegment, StringComparison.Ordinal);
+		}
+
+
+		private static bool IsGreedySubsetOf(Substringer masterS1, Substringer suitorS2) {
+			while (masterS1.GoPrevious() & suitorS2.GoPrevious()) {
+				// This case should not be reached with the current logic, but as a safeguard.
+				if (masterS1.Current.IsEmpty) return true;
+				// Check for non-greedy subset (wildcards only)
+				if (!IsSubsetOf(masterS1.Current, suitorS2.Current)) return false;
+			}
+			// If all suitor segments are consumed, the rest of the master segments must be greedy wildcards.
+			if (!masterS1.HasPrevious() || masterS1.Current.IsEmpty) return true;
+			return false;
 		}
 
 
