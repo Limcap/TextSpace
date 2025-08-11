@@ -5,7 +5,7 @@ namespace Limcap.TextSpace.TextFileModuladorCore {
 		public static void Main(string[] args) {
 			Debugger.Break();
 			//args = ["merge", "*.cs,*.csproj,*.sln,!.vs//*,!.git//*,!bin/Debug//*,!obj//*", "D:/Projetos/Limcap/TextSpace"];
-			args = ["merge", "//*.cs,*.csproj,/*.sln,!.vs//*,Notas.txt,!.git//*,!//Debug//*,!obj//*", "D:/Projetos/Limcap/TextSpace/TextFileModulator", "./TextFileModulator.agg.txt"];
+			args = ["merge", "//*.cs,*.csproj,/*.sln,*.txt,!ToDo.txt,!.vs//*,!.git//*,!//Debug//*,!obj//*", "D:/Projetos/Limcap/TextSpace/TextFileModulator", "./TextFileModulator.agg.txt"];
 			if (args.Length < 1) {
 				DisplayHelp();
 			}
@@ -30,7 +30,8 @@ namespace Limcap.TextSpace.TextFileModuladorCore {
 
 
 		private static void HandleAggregation(string[] args) {
-			var (wildcards, inputPath, outputFilePath) = ParseMergeArguments(args);
+			var (wildcards, inputPath, outputFilePath) = ParseArguments(args);
+
 			if (string.IsNullOrEmpty(inputPath)) {
 				Console.WriteLine("Error! Input path is required for merge operation. Provide a valid folder or ZIP file path.");
 				return;
@@ -50,7 +51,7 @@ namespace Limcap.TextSpace.TextFileModuladorCore {
 
 
 
-		private static (string[] wildcards, string inputPath, string outputPath) ParseMergeArguments(string[] args) {
+		private static (string[] wildcards, string inputPath, string outputPath) ParseArguments(string[] args) {
 			string[] wildcards = { "*.txt" };
 			string inputPath = null;
 			string outputPath = null;
@@ -59,7 +60,6 @@ namespace Limcap.TextSpace.TextFileModuladorCore {
 			if (args.Length > 0 && !args[0].EndsWith(".zip", StringComparison.OrdinalIgnoreCase) && !Directory.Exists(args[0])) {
 				wildcards = args[0]
 						.Split(',', StringSplitOptions.RemoveEmptyEntries)
-						.Select(w => ValidateWildcard(w))
 						.ToArray();
 				index++;
 			}
@@ -70,18 +70,6 @@ namespace Limcap.TextSpace.TextFileModuladorCore {
 			else if (!string.IsNullOrEmpty(inputPath)) outputPath = Aggregator.GenerateDefaultOutputPath(inputPath);
 
 			return (wildcards, inputPath, outputPath);
-		}
-
-
-
-		private static string ValidateWildcard(string wildcard) {
-			// Remove o caractere '!' para validação, se existir
-			string basicWildcard = wildcard.StartsWith("!") ? wildcard.Substring(1) : wildcard;
-			if (string.IsNullOrWhiteSpace(basicWildcard))
-				throw new ArgumentException($"Invalid wildcard: '{wildcard}'. Wildcards must not be an empty pattern.");
-			if (!WildPath.IsValid(basicWildcard))
-				throw new ArgumentException($"Invalid wildcard: '{wildcard}'. Wildcards must not contain invalid characters.");
-			return wildcard;
 		}
 
 

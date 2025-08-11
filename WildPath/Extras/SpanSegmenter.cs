@@ -5,37 +5,73 @@
 	/// It implements the GetEnumerator pattern to be used in a foreach loop.
 	/// </summary>
 	public ref struct SpanSegmenter {
-		public SpanSegmenter(string str, char separator) : this(str.AsSpan(), separator) {}
-		private SpanSegmenter(ReadOnlySpan<char> str, char separator) {
+		public SpanSegmenter(string str, string[] separators, int separatorOption)
+		: this(str.AsSpan(), separators, (ShowSeparator)separatorOption) { }
+
+		public SpanSegmenter(ReadOnlySpan<char> str, string[] separators, ShowSeparator separatorOption = ShowSeparator.Never) {
 			_string = str;
-			_separator = separator;
-			_currentPosition = 0;
+			_separators = separators;
+			_showSep = separatorOption;
+			_curPos = 0;
 			Current = default;
 		}
 
 		private readonly ReadOnlySpan<char> _string;
-		private readonly char _separator;
-		private int _currentPosition;
-		
+		private readonly string[] _separators;
+		private readonly ShowSeparator _showSep;
+		private int _curPos;
+
+
 		public ReadOnlySpan<char> Current { get; private set; }
 
-		/// <summary>
-		/// Allows this object to be used in a 'foreach' loop.
-		/// </summary>
-		public SpanSegmenter GetEnumerator() => new SpanSegmenter(_string, _separator);
+		// The GetEnumerator allows this object to be used in a 'foreach' loop.
+		public SpanSegmenter GetEnumerator() => new SpanSegmenter(_string, _separators);
+
 		public bool MoveNext() {
-			if (_currentPosition >= _string.Length) return false;
-			int nextSeparatorIndex = _string.Slice(_currentPosition).IndexOf(_separator);
-			if (nextSeparatorIndex == -1) {
-				Current = _string.Slice(_currentPosition);
-				_currentPosition = _string.Length;
+			var (sep, sepIdx, sepLen) = FindNextSeparator(_curPos);
+			if (sep == null) {
+				Current = _string.Slice(_curPos);
+				_curPos = _string.Length;
 				return true;
 			}
-			else {
-				Current = _string.Slice(_currentPosition, nextSeparatorIndex);
-				_currentPosition += nextSeparatorIndex + 1;
+			else if (_showSep == ShowSeparator.Before) {
+				var (_, nextSepIdx, _) = FindNextSeparator(sepIdx + sepLen);
+				var segLen = nextSepIdx == -1 ? _string.Length : (nextSepIdx-_curPos);
+				Current = _string.Slice(_curPos, segLen);
+				_curPos = nextSepIdx == -1 ? _string.Length : nextSepIdx;
 				return true;
 			}
+			else if (_showSep == ShowSeparator.After) {
+				Current = _string.Slice(_curPos, sepIdx + sepLen);
+				_curPos = sepIdx + sepLen;
+			}
+			else { // ShowSeparator.Never
+				Current = _string.Slice(_curPos, sepIdx);
+				_curPos = sepIdx + sepLen;
+			}
+			return true;
+		}
+
+		private (string sep, int index, int length) FindNextSeparator(int startIndex) {
+			if (startIndex >= _string.Length) return (null, -1, -1);
+			string separator = null;
+			int separatorIndex = -1;
+			int separatorLength = 0;
+			foreach (var sep in _separators) {
+				int index = _string.Slice(startIndex).IndexOf(sep.AsSpan());
+				if (index != -1 && (separatorIndex == -1 || index < separatorIndex)) {
+					separator = sep;
+					separatorIndex = index;
+					separatorLength = sep.Length;
+				}
+			}
+			return (separator, separatorIndex, separatorLength);
+		}
+
+		public enum ShowSeparator {
+			Never = 0,
+			Before = -1,
+			After = 1
 		}
 	}
 }
