@@ -31,12 +31,11 @@ namespace Limcap.TextSpace.TextFileModuladorCore {
 			var filePaths = WildPath.SelectFiles(folderPath, includeWildcards, excludeWildcards);
 			Debugger.Break();
 			foreach (var filePath in filePaths) {
+				using var reader = new StreamReader(filePath, Encoding.UTF8);
 				var relativeFilePath = WildPath.CarveRelativePath(folderPath, filePath);
-				WriteFileWithSeparator(outputFile, relativeFilePath, async () => {
-					using (var reader = new StreamReader(filePath, Encoding.UTF8)) {
-						string content = await reader.ReadToEndAsync();
-						await outputFile.WriteLineAsync(content);
-					}
+				WriteFileWithSeparator(outputFile, relativeFilePath, () => {
+					string content = reader.ReadToEnd();
+					outputFile.WriteLine(content);
 				});
 			}
 		}
@@ -93,7 +92,7 @@ namespace Limcap.TextSpace.TextFileModuladorCore {
 		}
 
 
-		private static void WriteFileWithSeparator(StreamWriter outputFile, ReadOnlySpan<char> relativePath, Func<Task> writeContent) {
+		private static void WriteFileWithSeparator(StreamWriter outputFile, ReadOnlySpan<char> relativePath, Action writeContent) {
 			outputFile.WriteLine("# ============================================================");
 			outputFile.WriteLine($"# {relativePath}");
 			outputFile.WriteLine("# ------------------------------------------------------------");

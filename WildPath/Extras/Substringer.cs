@@ -30,6 +30,7 @@ namespace Limcap.TextSpace {
 
 
 		public ReadOnlySpan<char> Current { get; private set; }
+		public int CurrentIndex => _curPos;
 
 		public Substringer GetEnumerator() => this;
 		//public SpanSegmenter GetEnumerator() => new SpanSegmenter(_string, _separators);

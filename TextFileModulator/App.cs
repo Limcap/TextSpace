@@ -5,14 +5,8 @@ namespace Limcap.TextSpace.TextFileModuladorCore {
 		public static void Main(string[] args) {
 			Debugger.Break();
 
-			var s = new Substringer("//.vs//*".AsSpan(), ["//", "/"], true);
-			s.GoPrevious();
-			_ = s.Current;
-
-
-
-			//args = ["merge", "*.cs,*.csproj,*.sln,!.vs//*,!.git//*,!bin/Debug//*,!obj//*", "D:/Projetos/Limcap/TextSpace"];
-			args = ["merge", "//*.cs,*.csproj,/*.sln,*.txt,!ToDo.txt,!.vs//*,!.git//*,!//Debug//*,!obj//*", "D:/Projetos/Limcap/TextSpace/TextFileModulator", "./TextFileModulator.agg.txt"];
+			args = ["merge", "*.cs,*.csproj,*.sln,!.vs//*,!.git//*,!bin//*,!obj//*", "D:/Projetos/Limcap/TextSpace"];
+			//args = ["merge", "//*.cs,*.csproj,/*.sln,*.txt,!ToDo.txt,!.vs//*,!.git//*,!//Debug//*,!obj//*", "D:/Projetos/Limcap/TextSpace/TextFileModulator", "./TextFileModulator.agg.txt"];
 			if (args.Length < 1) {
 				DisplayHelp();
 			}
